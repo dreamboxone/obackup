@@ -6,7 +6,7 @@
 # GitHub: https://github.com/dreamboxone/obackup
 # Telegram: t.me/routekernel1
 
-OBACKUP_VERSION="1.0.4"
+OBACKUP_VERSION="5.10.8"
 
 . /usr/share/libubox/jshn.sh
 
@@ -182,7 +182,9 @@ apk_artifact_matches() {
 # package turns a few hundred packages into a few hundred process spawns.
 build_apk_installed_cache() {
     [ -s "$APK_INSTALLED_CACHE" ] && return 0
-    { apk list --installed 2>/dev/null || apk info -v 2>/dev/null; } |
+    # Query the installed database only. apk info with a package argument can
+    # print descriptive fields on apk-tools 3 rather than a version list.
+    apk --no-network list --installed 2>/dev/null |
         awk '{ print $1 }' > "$APK_INSTALLED_CACHE"
 }
 
@@ -254,8 +256,21 @@ list_rom_packages() {
             return 0
         fi
     else
-        # apk keeps its own installed database, but /rom/etc/apk/world is plain
-        # text on every apk release and survives format changes.
+        # apk-tools 3 stores the installed database in binary ADB format.
+        # Ask apk to read the factory root; world contains only explicitly
+        # selected packages and omits their dependencies.
+        if [ -f /rom/lib/apk/db/installed ] && command -v apk >/dev/null 2>&1; then
+            apk --root /rom --no-network list --installed 2>/dev/null |
+                awk '{ print $1 }' |
+                sed -E 's/-[0-9][^-]*(-r[0-9]+)?$//' |
+                sort -u > /tmp/obackup_rom_apk.tmp
+            if [ -s /tmp/obackup_rom_apk.tmp ]; then
+                cat /tmp/obackup_rom_apk.tmp
+                rm -f /tmp/obackup_rom_apk.tmp
+                return 0
+            fi
+            rm -f /tmp/obackup_rom_apk.tmp
+        fi
         if [ -f /rom/lib/apk/db/installed ] &&
            grep -qs '^P:' /rom/lib/apk/db/installed; then
             awk '/^P:/ { print substr($0, 3) }' /rom/lib/apk/db/installed | sort -u
@@ -697,6 +712,13 @@ download_and_inventory_packages() {
     origin_map="/tmp/obackup_origin_map.tmp"
     : > "$pkg_processed"
 
+    # OpenWrt's BusyBox tar supports -X but can omit the long --exclude option.
+    archive_excludes=$(mktemp /tmp/obackup-tar-excludes.XXXXXX) || return 1
+    if ! printf '%s\n' '*.cache' '*.tmp' '*.log' > "$archive_excludes"; then
+        rm -f "$archive_excludes"
+        return 1
+    fi
+
     # Taken once. Re-reading it per package would run the whole scan hundreds
     # of times on a router that has hundreds of packages.
     get_custom_packages > "$origin_map"
@@ -890,7 +912,7 @@ download_and_inventory_packages() {
             rel_path=$(printf '%s' "$app_dir" | sed 's|^/||')
             target_sub="$dest_dir/configs/tree/$rel_path"
             mkdir -p "$target_sub"
-            tar -C "$app_dir" --exclude='*.cache' --exclude='*.tmp' --exclude='*.log' \
+            tar -C "$app_dir" -X "$archive_excludes" \
                 -cf - . 2>/dev/null | tar -C "$target_sub" -xf - 2>/dev/null
             printf '%s|%s|%s|dir\n' "$pname" "$pver" "$app_dir" \
                 >> "$dest_dir/manifest/configs_map.list"
@@ -914,7 +936,7 @@ download_and_inventory_packages() {
             "${artifact_arch:-unknown}" "$pkind" \
             >> "$dest_dir/manifest/packages.list"
     done 3< "$pkg_processed"
-    rm -f "$pkg_processed" "$origin_map"
+    rm -f "$pkg_processed" "$origin_map" "$archive_excludes"
 
     # Machine-readable copy of packages.list for anything that wants JSON.
     json_init
@@ -947,7 +969,7 @@ create_standalone_recovery_script() {
 
     cat << 'RESTORE_SCRIPT_EOF' > "$out_file"
 #!/bin/sh
-# Obackup standalone recovery runner 1.0.4
+# Obackup standalone recovery runner 5.10.8
 #
 # Runs without the Obackup package being installed, so it also works on a
 # freshly flashed router where everything except /etc was wiped.
@@ -1059,7 +1081,9 @@ SOURCE_RELEASE=$(read_manifest_field release)
 # Same firmware generation means the saved binaries are byte-for-byte usable.
 # A different generation means they were built against another kernel and libc,
 # so packages must be reinstalled from the new system's own feeds instead.
-if [ "$SOURCE_RELEASE" = "$TARGET_RELEASE" ] && [ "$SOURCE_PKG_MGR" = "$TARGET_PKG_MGR" ]; then
+if [ "$SOURCE_RELEASE" = "$TARGET_RELEASE" ] &&
+   [ "$SOURCE_PKG_MGR" = "$TARGET_PKG_MGR" ] &&
+   [ "$SOURCE_ARCH" = "$TARGET_ARCH" ]; then
     MIGRATION="same"
 else
     MIGRATION="cross"
@@ -1215,6 +1239,24 @@ if [ -d "$BASE_DIR/repositories" ]; then
     fi
 fi
 
+# Zirgozar's installer can install signed local APKs without leaving its
+# project repository configured. After a firmware change those local native
+# binaries are unusable, so register the target release's signed repository
+# only when Zirgozar was actually in the backup and its trusted key survived.
+if [ "$TARGET_PKG_MGR" = "apk" ] && [ -d /etc/apk ] &&
+   [ -s /etc/apk/keys/zirgozar.pem ] &&
+   [ -f "$BASE_DIR/manifest/packages.list" ] &&
+   grep -Eq '^zirgozar(-native)?\|' "$BASE_DIR/manifest/packages.list" &&
+   printf '%s\n' "$TARGET_RELEASE" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' &&
+   printf '%s\n' "$TARGET_ARCH" | grep -Eq '^[A-Za-z0-9_-]+$'; then
+    mkdir -p /etc/apk/repositories.d
+    zirgozar_url="https://dreamboxone.github.io/zirgozar/openwrt-$TARGET_RELEASE/$TARGET_ARCH/packages.adb"
+    if ! grep -rFqs "$zirgozar_url" /etc/apk/repositories /etc/apk/repositories.d 2>/dev/null; then
+        printf '%s\n' "$zirgozar_url" > /etc/apk/repositories.d/obackup-zirgozar.list
+        logline "registered signed Zirgozar repository for OpenWrt $TARGET_RELEASE"
+    fi
+fi
+
 # ---- 3. Package installation ------------------------------------------
 say ""
 say "[ PACKAGES ]"
@@ -1226,25 +1268,13 @@ is_arch_compatible() {
     case "$pkg_arch" in
         ""|all|noarch) return 0 ;;
     esac
-    case "$target_arch" in
-        ""|unknown) return 0 ;;
-    esac
-    [ "$pkg_arch" = "$target_arch" ] && return 0
-
-    case "$target_arch" in
-        aarch64*|arm64*)   case "$pkg_arch" in aarch64*|arm64*) return 0 ;; esac ;;
-        arm_*|arm)         case "$pkg_arch" in arm_*|arm) return 0 ;; esac ;;
-        mipsel*|mips64el*) case "$pkg_arch" in mipsel*|mips64el*) return 0 ;; esac ;;
-        mips*)             case "$pkg_arch" in mipsel*|mips64el*) return 1 ;; mips*) return 0 ;; esac ;;
-        x86_64|amd64)      case "$pkg_arch" in x86_64|amd64) return 0 ;; esac ;;
-        i386|i486|i586|i686|x86)
-            case "$pkg_arch" in i386|i486|i586|i686|x86) return 0 ;; esac ;;
-    esac
-    return 1
+    # OpenWrt architecture labels identify CPU tuning and ABI. Similar names
+    # are not interchangeable (for example two different ARM subtargets).
+    [ "$pkg_arch" = "$target_arch" ]
 }
 
 apk_installed_version() {
-    apk list --installed "$1" 2>/dev/null | awk -v p="$1" '
+    apk --no-network list --installed "$1" 2>/dev/null | awk -v p="$1" '
         {
             n = length(p)
             if (substr($1, 1, n + 1) == p "-") {
@@ -1558,6 +1588,16 @@ else
     say "$FAILURES package(s) could not be installed. Details are in $LOG."
     say "If this router has no internet yet, connect it and press Restore again."
 
+    if [ "$TARGET_PKG_MGR" = "apk" ] &&
+       grep -Eq '^zirgozar(-native)?\|' "$BASE_DIR/manifest/packages.list" 2>/dev/null; then
+        say ""
+        say "Zirgozar needs signed native packages for OpenWrt $TARGET_RELEASE"
+        say "and architecture $TARGET_ARCH. Check its release-specific feed."
+        if [ ! -s /etc/apk/keys/zirgozar.pem ]; then
+            say "Its trusted APK key is missing from /etc/apk/keys/zirgozar.pem."
+        fi
+    fi
+
     # By far the most common reason on an opkg -> apk upgrade: the third-party
     # feed those packages came from is not reachable on the new system. Saying
     # so beats leaving the user to work it out from seven identical lines.
@@ -1613,11 +1653,11 @@ save_self_copy() {
     rm -f /tmp/obackup_self.tmp
 }
 
-# The checksum file must not list itself: it is still empty while the hashes
-# are being computed, so including it guarantees a mismatch at restore time.
+# The checksum file and signature cannot list themselves. Repository files and
+# the verification key must be included: the recovery runner uses both.
 seal_backup_tree() {
     seal_base="$1"
-    ( cd "$seal_base" && find manifest configs packages recovery -type f \
+    ( cd "$seal_base" && find manifest configs packages repositories recovery -type f \
         ! -name 'root.sha256' ! -name 'root.sha256.sig' 2>/dev/null |
         sort | xargs sha256sum ) > "$seal_base/manifest/root.sha256" 2>/dev/null
 }
@@ -1657,7 +1697,6 @@ sign_backup_tree() {
         rm -f "$sign_base/manifest/root.sha256.sig"
         return 1
     }
-    cp -f "$KEY_PUB" "$sign_base/manifest/key.pub" 2>/dev/null
     return 0
 }
 
@@ -1673,7 +1712,7 @@ install_boot_hooks() {
 
     cat << 'INIT_SCRIPT_EOF' > /etc/init.d/obackup-restore
 #!/bin/sh /etc/rc.common
-# Obackup post-upgrade restore 1.0.4
+# Obackup post-upgrade restore 5.10.8
 
 START=99
 STOP=01
@@ -1688,6 +1727,16 @@ RUN_LOCK="/var/run/obackup-boot-restore.lockdir"
 BOOT_LOG="/var/log/obackup-boot-restore.log"
 
 find_runner() {
+    if [ -f /etc/obackup_target_path ]; then
+        saved=$(cat /etc/obackup_target_path 2>/dev/null)
+        case "$saved" in
+            /etc/obackup_storage|/mnt/*/obackup_storage|/media/*/obackup_storage)
+                if [ -x "$saved/recovery/restore.sh" ]; then
+                    printf '%s\n' "$saved/recovery/restore.sh"
+                    return 0
+                fi ;;
+        esac
+    fi
     for candidate in /etc/obackup_storage /mnt/*/obackup_storage /media/*/obackup_storage; do
         if [ -x "$candidate/recovery/restore.sh" ]; then
             printf '%s\n' "$candidate/recovery/restore.sh"
@@ -1928,8 +1977,14 @@ do_backup() {
     save_self_copy "$work_dir"
 
     set_job_status "running" "Checksumming and signing..." 94
-    seal_backup_tree "$work_dir"
-    sign_backup_tree "$work_dir"
+    if ! ensure_keypair || ! cp -f "$KEY_PUB" "$work_dir/manifest/key.pub" 2>/dev/null ||
+       ! seal_backup_tree "$work_dir" || ! sign_backup_tree "$work_dir"; then
+        log "Could not seal and sign the backup"
+        rm -rf "$work_dir"
+        set_job_status "failed" "Could not seal and sign the backup" 100
+        echo "ERR_SIGN_FAILED"
+        return 1
+    fi
 
     # The bundle is a second, compressed copy of everything, meant for carrying
     # the backup off the router as one file. On the router's own flash that

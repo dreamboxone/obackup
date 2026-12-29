@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-obackup
-PKG_VERSION:=1.0.4
+PKG_VERSION:=5.10.8
 PKG_RELEASE:=1
 PKG_MAINTAINER:=dreamboxone <https://github.com/dreamboxone/obackup>
 PKG_LICENSE:=GPL-3.0-only
@@ -18,7 +18,7 @@ define Package/$(PKG_NAME)
   SUBMENU:=3. Applications
   TITLE:=Carry your extra packages and settings across OpenWrt upgrades
   PKGARCH:=all
-  DEPENDS:=+luci-base +rpcd +jshn +usign +tar +block-mount +uci
+  DEPENDS:=+luci-base +rpcd +jshn +usign +busybox +block-mount +uci
 endef
 
 define Package/$(PKG_NAME)/description

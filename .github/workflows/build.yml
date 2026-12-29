@@ -13,7 +13,7 @@ permissions:
 
 env:
   PKG_NAME: luci-app-obackup
-  PKG_VERSION: 1.0.4
+  PKG_VERSION: 5.10.8
   PKG_RELEASE: 1
 
 jobs:
@@ -24,15 +24,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - release: '24.10.5'
-            arch: x86_64-24.10.5
+          - release: '24.10.8'
+            arch: x86_64-24.10.8
             kind: ipk
-          - release: '25.12.0'
-            arch: x86_64-25.12.0
+          - release: '25.12.7'
+            arch: x86_64-25.12.7
             kind: apk
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check backup and recovery scripts
+        run: sh tests/smoke.sh
 
       - name: Prepare single-package feed
         shell: bash

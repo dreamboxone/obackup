@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🛡️ Obackup (luci-app-obackup) v1.0.4
+# 🛡️ Obackup (luci-app-obackup) v5.10.8
 
 **Keep your extra packages and their settings when you upgrade OpenWrt**
 *نگهداری بسته‌های نصب‌شده و تنظیمات آن‌ها هنگام ارتقای OpenWrt*
@@ -95,6 +95,17 @@ That conversion carries over what the old system had. If a project splits its
 feed differently between releases, one address may now be two or three, and the
 restore report says so and points at the feed's own instructions.
 
+### Zirgozar
+
+Zirgozar's installer may install its signed APKs without permanently adding
+its package repository. When a backup contains Zirgozar and its trusted APK
+key, Obackup adds Zirgozar's repository for the **destination OpenWrt release
+and architecture** before reinstalling packages. The matching Zirgozar build
+must be published and the router must be online. Obackup preserves Zirgozar's
+UCI files and application data with the other package settings. Make a new
+backup with this Obackup version before upgrading; an older backup contains
+its older recovery script.
+
 ### Removing a backup
 
 Once the upgrade is done and everything is back, **Delete backup** on the LuCI
@@ -111,12 +122,12 @@ Download the file that matches your OpenWrt version from the
 
 **OpenWrt 24.10 and older (OPKG):**
 ```bash
-opkg install /tmp/luci-app-obackup_1.0.4-r1_all.ipk
+opkg install /tmp/luci-app-obackup_5.10.8-r1_all.ipk
 ```
 
 **OpenWrt 25.12 and newer (APK):**
 ```bash
-apk add --allow-untrusted /tmp/luci-app-obackup-1.0.4-r1.apk
+apk add --allow-untrusted /tmp/luci-app-obackup-5.10.8-r1.apk
 ```
 
 Then open **LuCI → System → Obackup**.
@@ -209,6 +220,14 @@ Obackup فقط چند اسکریپت شل و یک فایل جاوااسکریپ�
 فیدهایش را بین دو نسخه عوض کرده باشد، ممکن است یک آدرس حالا دو یا سه آدرس شده
 باشد؛ گزارش بازیابی این را می‌گوید و به راهنمای خود آن پروژه ارجاع می‌دهد.
 
+### زیرگذر
+
+اگر پشتیبان شامل زیرگذر و کلید معتبر APK آن باشد، Obackup هنگام بازیابی، مخزن
+امضاشدهٔ زیرگذر را برای نسخه و معماری OpenWrt مقصد ثبت می‌کند. بستهٔ سازگار
+باید منتشر شده باشد و روتر به اینترنت دسترسی داشته باشد. تنظیمات UCI و داده‌های
+زیرگذر نیز همراه سایر تنظیمات ذخیره می‌شوند. پیش از ارتقا با همین نسخهٔ Obackup
+دوباره پشتیبان بگیرید؛ پشتیبان قدیمی اسکریپت بازیابی قدیمی را دارد.
+
 ### حذف پشتیبان
 
 پس از پایان ارتقا و بازگشت همه‌چیز، دکمهٔ **Delete backup** در صفحهٔ LuCI
@@ -223,12 +242,12 @@ Obackup فقط چند اسکریپت شل و یک فایل جاوااسکریپ�
 
 **OpenWrt 24.10 و قدیمی‌تر (OPKG):**
 ```bash
-opkg install /tmp/luci-app-obackup_1.0.4-r1_all.ipk
+opkg install /tmp/luci-app-obackup_5.10.8-r1_all.ipk
 ```
 
 **OpenWrt 25.12 و جدیدتر (APK):**
 ```bash
-apk add --allow-untrusted /tmp/luci-app-obackup-1.0.4-r1.apk
+apk add --allow-untrusted /tmp/luci-app-obackup-5.10.8-r1.apk
 ```
 
 سپس به **LuCI → System → Obackup** بروید.
