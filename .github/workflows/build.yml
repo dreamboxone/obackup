@@ -25,11 +25,13 @@ jobs:
       matrix:
         include:
           - release: '24.10.8'
-            arch: x86_64-24.10.8
             kind: ipk
+            sdk: openwrt-sdk-24.10.8-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst
+            sdk_sha256: ac4a0405d2eea821b06f93c14ba13ffa90ad0457648903df7dde02570027ab21
           - release: '25.12.7'
-            arch: x86_64-25.12.7
             kind: apk
+            sdk: openwrt-sdk-25.12.7-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+            sdk_sha256: 361302a2b1b006e4391155ad604f14f394f6e2d7ce6e196a959c786158e5dde7
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,36 +39,31 @@ jobs:
       - name: Check backup and recovery scripts
         run: sh tests/smoke.sh
 
-      - name: Prepare single-package feed
-        shell: bash
-        run: |
-          set -eu
-          rm -rf feed
-          mkdir -p feed/${PKG_NAME}
-          cp -a Makefile root feed/${PKG_NAME}/
-          find feed -type f | sort
-
       - name: Build with the official OpenWrt SDK
-        uses: openwrt/gh-action-sdk@main
-        env:
-          ARCH: ${{ matrix.arch }}
-          FEEDNAME: obackup
-          FEED_DIR: ${{ github.workspace }}/feed
-          PACKAGES: ${{ env.PKG_NAME }}
-          NO_SHFMT_CHECK: 1
-          NO_REFRESH_CHECK: 1
-          V: s
-
-      - name: Show build logs on failure
-        if: failure()
         shell: bash
+        env:
+          OPENWRT_RELEASE: ${{ matrix.release }}
+          SDK_ARCHIVE: ${{ matrix.sdk }}
+          SDK_SHA256: ${{ matrix.sdk_sha256 }}
         run: |
-          echo "::group::build logs"
-          find logs -type f -print 2>/dev/null | while read -r f; do
-            echo "----- $f -----"
-            tail -n 200 "$f"
-          done
-          echo "::endgroup::"
+          set -euo pipefail
+          sdk_dir="$RUNNER_TEMP/openwrt-sdk"
+          archive="$RUNNER_TEMP/$SDK_ARCHIVE"
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$archive" \
+            "https://downloads.openwrt.org/releases/$OPENWRT_RELEASE/targets/x86/64/$SDK_ARCHIVE"
+          printf '%s  %s\n' "$SDK_SHA256" "$archive" | sha256sum --check
+          mkdir -p "$sdk_dir"
+          tar -xf "$archive" -C "$sdk_dir" --strip-components=1
+
+          package_dir="$sdk_dir/package/$PKG_NAME"
+          mkdir -p "$package_dir"
+          cp -a Makefile root "$package_dir/"
+          cd "$sdk_dir"
+          printf '%s\n' "CONFIG_PACKAGE_$PKG_NAME=m" CONFIG_ALL_NONSHARED=n \
+            CONFIG_ALL_KMODS=n CONFIG_ALL=n > .config
+          make defconfig
+          make -j2 "package/$PKG_NAME/compile" V=s
 
       - name: Collect package
         id: collect
@@ -75,12 +72,13 @@ jobs:
           set -eu
           out="dist/${{ matrix.kind }}"
           mkdir -p "$out"
-          find bin -type f -name "${PKG_NAME}[-_]*.${{ matrix.kind }}" -exec cp -f {} "$out/" \;
+          find "$RUNNER_TEMP/openwrt-sdk/bin" -type f \
+            -name "${PKG_NAME}[-_]*.${{ matrix.kind }}" -exec cp -f {} "$out/" \;
           ls -l "$out"
           count=$(find "$out" -type f -name "*.${{ matrix.kind }}" | wc -l)
           if [ "$count" -ne 1 ]; then
             echo "Expected exactly 1 .${{ matrix.kind }}, found $count"
-            find bin -type f -name '*.ipk' -o -name '*.apk' | head -50
+            find "$RUNNER_TEMP/openwrt-sdk/bin" -type f \( -name '*.ipk' -o -name '*.apk' \) | head -50
             exit 1
           fi
           echo "pkg=$(find "$out" -type f -name "*.${{ matrix.kind }}")" >> "$GITHUB_OUTPUT"
